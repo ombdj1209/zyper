@@ -176,7 +176,7 @@ lib/cadence/
   duel-db.ts          D1 access for duels
 db/schema.ts          Drizzle schema for duel rooms and players
 drizzle/              SQL migrations
-pages/                Entry point for the static GitHub Pages build
+site/                 Entry point for the static GitHub Pages build
 public/fonts/         Self-hosted variable fonts
 tests/                Unit and end-to-end tests
 ```

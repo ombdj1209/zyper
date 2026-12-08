@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  root: 'pages',
+  root: 'site',
   base: '/zyper/',
   publicDir: '../public',
   resolve: { alias: { '@': fileURLToPath(new URL('.', import.meta.url)) } },
