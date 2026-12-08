@@ -1,0 +1,36 @@
+const fs=require('node:fs');const path=require('node:path');const ts=require('typescript');const assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'..');const out=path.join(root,'.test-output');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'package.json'),'{"type":"commonjs"}');
+for(const file of ['core','corpus','model','generator']){const source=fs.readFileSync(path.join(root,'lib/cadence',file+'.ts'),'utf8');fs.writeFileSync(path.join(out,file+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)}
+const {Score,PressTracker,graphemes,quantile,DEFAULTS,ORDER,VERSION,validateSession}=require(path.join(out,'core.js'));const {ibeta,bound,project,canIntroduce}=require(path.join(out,'model.js'));const {makePlan,pseudo}=require(path.join(out,'generator.js'));const {HOLDOUT}=require(path.join(out,'corpus.js'));
+let count=0;const results=[];function test(name,fn){try{fn();count++;results.push({name,passed:true});console.log('PASS '+name)}catch(e){results.push({name,passed:false,error:e.message});throw e}}
+test('Graphemes preserve combining characters and emoji families',()=>{assert.equal(graphemes('e\u0301👨‍👩‍👧').length,2)});
+test('Wrong insertion does not advance strict prefix',()=>{const s=new Score('red');s.insert('x',10,100,0);assert.equal(s.cursor,0);assert.equal(s.errors,1)});
+test('Repair never changes first-attempt error',()=>{const s=new Score('red');s.insert('x',10,100,0);s.insert('r',20,100,0);assert.equal(s.firstAccuracy,0);assert.equal(s.attemptAccuracy,50);assert.equal(s.cursor,1)});
+test('Backtracking preserves target identity',()=>{const s=new Score('red');s.insert('r',10,100,0);s.backspace();s.insert('x',20,100,0);s.insert('r',30,100,0);assert.equal(s.firstAccuracy,100);assert.equal(s.first.size,1);assert.equal(s.attemptAccuracy,200/3)});
+test('WPM counts only prefix present at cutoff',()=>{const s=new Score('abc');s.insert('abc',100,null,0);s.backspace();assert.equal(s.wpm(60),.4)});
+test('Multi-grapheme commits withhold physical timing',()=>{const s=new Score('abc');s.insert('abc',100,200,0);assert.ok(s.observations.every(o=>o.latency===null))});
+test('Repeated letters retain separate positions',()=>{const s=new Score('letter');s.insert('letter',100,null,0);assert.equal(s.first.size,6)});
+test('Recovery measures time until rejoining',()=>{const s=new Score('abcd');s.insert('x',10,100,0);s.insert('a',20,100,0);s.insert('b',30,100,0);s.insert('c',40,100,0);assert.equal(s.repairMs,30)});
+test('Overlapping held keys pair independently',()=>{const p=new PressTracker();p.down('KeyA','a',0,100,false);assert.equal(p.down('KeyB','b',0,150,false).iki,50);assert.equal(p.up('KeyA',0,180),80);assert.equal(p.up('KeyB',0,190),40)});
+test('Equal timestamps are unavailable timing, not tiny fabricated values',()=>{const p=new PressTracker();p.down('KeyA','a',0,100,false);assert.equal(p.down('KeyB','b',0,100,false).iki,null)});
+test('Modifiers do not replace the preceding character timestamp',()=>{const p=new PressTracker();p.down('KeyA','a',0,100,false);p.down('ShiftLeft','Shift',1,120,false);assert.equal(p.down('KeyB','B',0,200,false).iki,100)});
+test('Repeat is not a second physical press',()=>{const p=new PressTracker();p.down('KeyA','a',0,100,false);assert.equal(p.down('KeyA','a',0,200,true).repeat,true);assert.equal(p.held.size,1)});
+test('Focus boundary clears held keys and latency predecessor',()=>{const p=new PressTracker();p.down('KeyA','a',0,100,false);assert.equal(p.boundary(),1);assert.equal(p.down('KeyB','b',0,200,false).iki,null);assert.equal(p.segment,1)});
+test('Missing release remains unknown',()=>{assert.equal(new PressTracker().up('KeyA',0,100),null)});
+test('Uniform beta CDF equals x',()=>{for(const x of [.01,.1,.4,.9])assert.ok(Math.abs(ibeta(x,1,1)-x)<1e-10)});
+test('Symmetric beta CDF is one half at the midpoint',()=>{assert.ok(Math.abs(ibeta(.5,20,20)-.5)<1e-10)});
+test('Joint confidence responds to evidence and errors',()=>{assert.ok(bound(200,.5,.5)>.99);assert.ok(bound(.5,.5,200)<.001)});
+test('Unknown learner has no invented confidence',()=>{assert.ok(project([],DEFAULTS).every(s=>s.confidence===0))});
+test('Introduction requires diversity as well as confidence',()=>{assert.equal(canIntroduce({confidence:.99,mass:25,tokens:2,blocks:3}),false);assert.equal(canIntroduce({confidence:.95,mass:25,tokens:6,blocks:2}),true)});
+test('Deterministic lesson seed',()=>{assert.equal(makePlan('focus',DEFAULTS,'re',42).text,makePlan('focus',DEFAULTS,'re',42).text)});
+test('Adaptive lessons use only active alphabet',()=>{for(let n=6;n<=26;n++)for(let seed=1;seed<=10;seed++){const p=makePlan('focus',{...DEFAULTS,active:n},'re',seed);assert.ok([...p.text].every(c=>c===' '||ORDER.slice(0,n).includes(c)))}});
+test('Ordinary lessons do not leak reserved probe tokens',()=>{for(let seed=1;seed<=50;seed++){const p=makePlan('focus',{...DEFAULTS,active:26},'re',seed);assert.ok(p.text.split(' ').every(w=>!HOLDOUT.includes(w)))}});
+test('Probes avoid prior probe words',()=>{const a=makePlan('probe',{...DEFAULTS,active:26},'re',42);const b=makePlan('probe',{...DEFAULTS,active:26},'re',43,a.text.split(' '));assert.ok(b.text.split(' ').every(w=>!a.text.split(' ').includes(w)))});
+test('Exhausted probe corpus fails explicitly',()=>{assert.throws(()=>makePlan('probe',DEFAULTS,'re',42,HOLDOUT))});
+test('Code templates remain syntactically valid',()=>{for(let i=1;i<=20;i++)new Function(makePlan('code',DEFAULTS,'re',i).text)});
+test('Generator rejects an unreachable focus',()=>{assert.throws(()=>pseudo('ae','z',1),/INFEASIBLE/)});
+test('Constrained pseudowords satisfy bounded invariants',()=>{let valid=0;for(let i=0;i<100;i++){try{const s=pseudo('aert','re',i,5);assert.ok(s.length>=3&&s.length<=5&&s.includes('re')&&/^[aert]+$/.test(s)&&/[ae]/.test(s)&&!/[rt]{4}/.test(s));valid++}catch(e){if(!/BUDGET_EXCEEDED/.test(e.message))throw e}}assert.ok(valid>50)});
+test('Malformed imported sessions are rejected',()=>{assert.equal(validateSession({id:'x',plan:{text:''}}),false);assert.equal(validateSession(null),false)});
+test('Quantiles define empty and singleton input',()=>{assert.equal(quantile([],.9),null);assert.equal(quantile([3],.9),3);assert.equal(quantile([1,2,3],.5),2)});
+test('Requested drills concentrate the focus pair; ordinary lessons stay varied',()=>{const share=(drill)=>{let hit=0,all=0;for(let seed=1;seed<=20;seed++){const words=makePlan('focus',{...DEFAULTS,active:12},'re',seed,[],'',drill).text.split(' ');all+=words.length;hit+=words.filter(w=>w.includes('re')).length}return hit/all};const d=share(true),o=share(false);let small=0,n=0;for(let seed=1;seed<=20;seed++){const w=makePlan('focus',DEFAULTS,'tr',seed,[],'',true).text.split(' ');n+=w.length;small+=w.filter(x=>x.includes('tr')).length}assert.ok(small/n>=.6,'small-alphabet drill share '+small/n);assert.ok(d>=.6,'drill share '+d);assert.ok(d>o+.2,'drill '+d+' vs ordinary '+o)});
+fs.writeFileSync(path.join(root,'tests/results.json'),JSON.stringify({date:new Date().toISOString(),passed:count,tests:results},null,2));console.log(`${count} deterministic tests passed.`);
