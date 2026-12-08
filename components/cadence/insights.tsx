@@ -122,7 +122,7 @@ const clock = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-
 /** One measure over time: sessions as dots, a rolling 5-session median as the line. One y-axis, always. */
 export function TrendChart({ points, label, unit, decimals = 0, currentId, max = Infinity }: { points: Point[]; label: string; unit: string; decimals?: number; currentId?: string; max?: number }) {
   const [hover, setHover] = useState<number | null>(null);
-  const W = 640, H = 210, L = 40, R = 14, T = 16, B = 28;
+  const W = 640, H = 180, L = 40, R = 14, T = 14, B = 26;
   const n = points.length;
   const ys = points.map((p) => p.y);
   const spread = Math.max(...ys) - Math.min(...ys);
